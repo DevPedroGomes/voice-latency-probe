@@ -1,0 +1,6 @@
+[
+ {"field": "rule_code", "prefix": "CONFIRMACAO_POR_REGRA", "label": "rule, no LLM"},
+ {"field": "tipo", "prefix": "latencia", "label": "LLM writes the reply"},
+ {"field": "rule_code", "prefix": "VALIDADOR_", "label": "LLM calls a tool, engine speaks"},
+ {"field": "rule_code", "prefix": "ESCALONAMENTO_", "label": "LLM calls a tool, engine speaks"}
+]

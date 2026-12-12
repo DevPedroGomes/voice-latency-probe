@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- First measurement of a production agent, with the record in `examples/gom-production-2026-12-12.jsonl` and its turn labels in `examples/gom-labels.json`.
+- README: install steps, the production results and the method note on matching the agent's own number to a turn.
+
 ## 0.1.0
 
 - `voice-probe call`: a synthetic caller that speaks in real time and records timings on one clock.
