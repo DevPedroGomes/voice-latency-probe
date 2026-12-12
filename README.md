@@ -6,28 +6,60 @@ A synthetic caller for LiveKit voice agents. It joins a room like a person would
 
 I built it because the number my agent reported was not the number a caller felt.
 
-```text
-1 calls, 8 turns sent, 0 unanswered, 0 with the agent talking over the caller
+## What it found on a production agent
 
-milliseconds                                    p50     p90     p95     min     max
-caller: voice to voice                  n=8    2400    2410    2420    2400    2431
-  not reported                          n=6    2400    2416    2424    2400    2431
-  reported by the agent                 n=2    2400    2400    2400    2400    2400
+I pointed it at Gom, the voice agent on the public demo of my company, Gomio ([voz.gomio.com.br](https://voz.gomio.com.br)). Gom runs LiveKit Agents 1.8.2 on a VPS, with Deepgram Flux deciding the end of turn (eager end of turn at 0.4, so the LLM starts early), Gemini 3.1 Flash-Lite through LiveKit Inference and Cartesia Sonic 3.5. It publishes the SDK's own per-turn total, `e2e_latency`, on the data channel. That is the number its dashboard shows.
 
-stage: end of turn                      n=8     848     849     850     846     850
-stage: reply (agent + delivery)         n=8    1553    1562    1572    1551    1581
-  by state: agent (LLM, tools, TTS)     n=8    1500    1500    1500    1497    1500
-  by state: delivery                    n=8      54      63      74      52      84
+| Milliseconds | Turns | p50 | p90 |
+|---|---|---|---|
+| **What the caller heard**, voice to voice, every turn | 42 | **2390** | **3258** |
+| What the agent reported, on the turns it reported | 19 | 1380 | 2628 |
+| What the caller heard on those same 19 turns | 19 | 2945 | 3502 |
+| Caller minus agent, same 19 turns | 19 | 1359 | 1708 |
 
-agent reported a total on 2 of 8 turns
-agent's own number                      n=2    1500    1500    1500    1500    1500
-caller, same turns                      n=2    2400    2400    2400    2400    2400
-caller minus agent                      n=2     900     900     900     900     900
+![Per turn, what the caller heard and what the agent reported](docs/img/gom-production-2026-12-12.png)
 
-small sample (8 turns): p90 and p95 are close to the largest value measured.
+What it showed:
+
+1. **The agent's number leaves out the end of turn.** The SDK put the end-of-turn delay at 1 to 5 ms on every turn it reported. On those same 19 turns, the caller saw the agent close the turn 1093 ms after the last word at the median, and the voice took another 207 ms to arrive. Together that is about 1.3 s, close to the 1.36 s the agent's number reads short at the median.
+2. **It reports less than half the turns.** 19 of 42. The 23 missing are 12 turns where the LLM called a tool and the engine spoke the line, 5 answered by a rule with no LLM, and all 6 goodbyes. The slowest turn of the run, a goodbye at 4963 ms, is one of them.
+3. **Once it was 13.5 s off in the other direction.** On one turn Gom answered in two messages. The caller heard the first one 3329 ms after it stopped talking. The metric came only with the second message and read 16837 ms: the time from the caller's final transcript to the start of that second message, 16.82 s on the caller's clock. The first reply, the one the caller waited for, got no number.
+4. **On 5 of the 19 reported turns the agent's total was smaller than its own time to first token.** That fits preemptive generation, where the LLM starts at the eager end of turn, before the instant the total counts from. The agent's stages do not add up to its total.
+
+These findings are about Gom's version, 1.8.2. LiveKit Agents 1.8.11 changed the Deepgram plugin to send the time the speech ended, which should close most of finding 1. In the code of the current release, 1.9.2, turns the engine speaks with `session.say` still carry no total. Upgrading and running the same 6 calls again is the next measurement.
+
+The blind spot is not new. On 30 October 2026 the same agent, then without eager end of turn, measured the same way with the harness this tool grew out of, came out at 3153 ms p50 and 4366 ms p90 from the caller over 42 turns. Its own number covered 17 of them and read 0.95 s low at the median. Six weeks and several latency fixes later, the caller's median is 0.76 s lower and the agent's number is still short, now by 1.36 s.
+
+**The sample.** 6 calls on 12 December 2026, 12:03 to 12:16 in Brasília (15:03 to 15:16 UTC), one at a time, in the same kind of room the demo page opens (a `web-` room with automatic dispatch), over WebRTC. Two scripts of 7 turns in Brazilian Portuguese, alternated: a question, a callback request, a name, a phone number dictated in groups, a yes, a reason, a goodbye. The voice is macOS `say` (Luciana), from a Mac in Brazil to the agent's LiveKit Cloud project. Before the run, no process in the agent's container had memory in swap, which had once caused a slow cold start. 42 turns is a small sample: p95 is close to the second largest value, so the table stops at p90.
+
+The record is in `examples/gom-production-2026-12-12.jsonl`, with data packets trimmed to the rule code and the latency fields and no transcript text. This reproduces the numbers:
+
+```bash
+voice-probe analyze examples/gom-production-2026-12-12.jsonl --labels examples/gom-labels.json
 ```
 
-That is a real run against the fake agent described below, which holds 800 ms before closing the turn and 1500 ms before answering, and reports a total on one turn in three. It is in `examples/sample-run.jsonl`, so `voice-probe analyze examples/sample-run.jsonl` reproduces it with no keys and no server.
+```text
+6 calls, 42 turns sent, 0 unanswered, 0 with the agent talking over the caller
+
+milliseconds                                    p50     p90     p95     min     max
+caller: voice to voice                 n=42    2390    3258    4150    1375    4963
+  LLM calls a tool, engine speaks      n=12    2300    2819    2902    1915    3004
+  LLM writes the reply                 n=19    2945    3502    4243    1699    4689
+  not reported                          n=6    2176    3802    4382    1657    4963
+  rule, no LLM                          n=5    1668    1789    1819    1375    1849
+
+stage: end of turn                     n=42    1132    1707    1719     494    2070
+stage: reply (agent + delivery)        n=42    1288    2293    2764     373    4369
+  by state: agent (LLM, tools, TTS)    n=42     991    1972    2538     218    4113
+  by state: delivery                   n=42     256     488     501     140     539
+
+agent reported a total on 19 of 42 turns
+agent's own number                     n=19    1380    2628    4054     386   16837
+caller, same turns                     n=19    2945    3502    4243    1699    4689
+caller minus agent                     n=19    1359    1708    1775  -13508    2055
+```
+
+Each probe call went through Gom's real flow, so each one also delivered a test lead.
 
 ## Why measure from the caller
 
@@ -68,23 +100,58 @@ Results from one CI run on the GitHub runner, loopback to a local server, 8 turn
 
 The agent stage came back within 2 ms in that run. The total read about 100 to 125 ms above the sum of the delays across runs, always above and never below: 50 ms is the caller's send queue, and the rest is the agent's own 50 ms queue plus the media path. The tests check that direction and a ceiling, since a symmetric tolerance would accept an error the instrument cannot make. A real caller's device has buffers of its own, so read this as the floor of the instrument. It matters less when you compare two runs, because it is in both.
 
+Here is a run against the fake agent set to hold 800 ms before closing the turn and 1500 ms before answering, reporting a total on one turn in three. `voice-probe analyze examples/sample-run.jsonl` reproduces it with no keys and no server:
+
+```text
+1 calls, 8 turns sent, 0 unanswered, 0 with the agent talking over the caller
+
+milliseconds                                    p50     p90     p95     min     max
+caller: voice to voice                  n=8    2400    2410    2420    2400    2431
+  not reported                          n=6    2400    2416    2424    2400    2431
+  reported by the agent                 n=2    2400    2400    2400    2400    2400
+
+stage: end of turn                      n=8     848     849     850     846     850
+stage: reply (agent + delivery)         n=8    1553    1562    1572    1551    1581
+  by state: agent (LLM, tools, TTS)     n=8    1500    1500    1500    1497    1500
+  by state: delivery                    n=8      54      63      74      52      84
+
+agent reported a total on 2 of 8 turns
+agent's own number                      n=2    1500    1500    1500    1500    1500
+caller, same turns                      n=2    2400    2400    2400    2400    2400
+caller minus agent                      n=2     900     900     900     900     900
+
+small sample (8 turns): p90 and p95 are close to the largest value measured.
+```
+
 It also misreports itself on purpose, the way a real stack can: its total leaves out the end of turn, and it can stay silent on some turns. The second calibration test checks that the probe catches both.
+
+## Install
+
+Python 3.12 or later.
+
+```bash
+git clone https://github.com/DevPedroGomes/voice-latency-probe
+cd voice-latency-probe
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+voice-probe --version
+```
 
 ## Try it
 
-With a local server and no keys:
+Without a server at all, on the recorded runs:
 
 ```bash
-pip install -e .
+voice-probe analyze examples/gom-production-2026-12-12.jsonl --labels examples/gom-labels.json
+voice-probe analyze examples/sample-run.jsonl
+```
+
+Against the fake agent, with a local server and no keys:
+
+```bash
 livekit-server --dev   # in another terminal; or the Docker image
 export LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret
 scripts/calibrate.sh runs
-```
-
-Without a server at all:
-
-```bash
-voice-probe analyze examples/sample-run.jsonl
 ```
 
 ## Measure your own agent
@@ -117,6 +184,12 @@ Useful options:
 
 ```json
 [{"field": "rule_code", "prefix": "CONFIRM", "label": "rule, no LLM"}]
+```
+
+The Gom run above used automatic dispatch by room prefix and an attribute for the language:
+
+```bash
+voice-probe call utterances/script-a -o runs/gom.jsonl --room-prefix web- --attr gomio.idioma=pt-BR
 ```
 
 A real call has real effects. If your agent writes leads, books appointments or spends a daily cap, each probe call does that too, so point it at a test project.

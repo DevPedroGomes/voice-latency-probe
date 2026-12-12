@@ -27,6 +27,12 @@ An agent that does not greet is fine. The call goes on after `--greeting-timeout
 
 A stage stays empty when the agent does not publish what it needs. No final transcript means no end-of-turn, reply and agent numbers. No `lk.agent.state` means no agent and delivery numbers, while reply remains. The voice-to-voice total does not depend on either.
 
+## Matching the agent's own number to a turn
+
+The agent's number is the first one found in the data packets that arrive between the end of the caller's utterance and the end of the next one. An agent often publishes it only when its reply is over, which can be many seconds after the voice started, so the window runs to the next utterance and not to the first voice.
+
+When the agent answers one utterance with two messages, its number may belong to the second. In the Gom run this produced a turn the agent put at 16837 ms and the caller heard start after 3329 ms. The probe keeps that pair as it came. The caller-minus-agent line then shows a large negative value, which is the signal to look at that turn.
+
 ## What the record holds
 
 Each call is one JSON line in `-o`. It holds room name, generated caller identity, timings, state changes and every JSON data packet the agent published. Transcript text is stored only with `--keep-text`.
