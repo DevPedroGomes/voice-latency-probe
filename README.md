@@ -8,35 +8,46 @@ I built it because the number my agent reported was not the number a caller felt
 
 ## What it found on a production agent
 
-I pointed it at Gom, the voice agent on the public demo of my company, Gomio ([voz.gomio.com.br](https://voz.gomio.com.br)). Gom runs LiveKit Agents 1.8.2 on a VPS, with Deepgram Flux deciding the end of turn (eager end of turn at 0.4, so the LLM starts early), Gemini 3.1 Flash-Lite through LiveKit Inference and Cartesia Sonic 3.5. It publishes the SDK's own per-turn total, `e2e_latency`, on the data channel. That is the number its dashboard shows.
+I pointed it at Gom, the voice agent on the public demo of my company, Gomio ([voz.gomio.com.br](https://voz.gomio.com.br)). Gom runs LiveKit Agents on a VPS, with Deepgram Flux deciding the end of turn (eager end of turn at 0.4, so the LLM starts early), Gemini 3.1 Flash-Lite through LiveKit Inference and Cartesia Sonic 3.5. It publishes the SDK's own per-turn total, `e2e_latency`, on the data channel. That is the number its dashboard shows.
 
-| Milliseconds | Turns | p50 | p90 |
-|---|---|---|---|
-| **What the caller heard**, voice to voice, every turn | 42 | **2390** | **3258** |
-| What the agent reported, on the turns it reported | 19 | 1380 | 2628 |
-| What the caller heard on those same 19 turns | 19 | 2945 | 3502 |
-| Caller minus agent, same 19 turns | 19 | 1359 | 1708 |
+I ran the same 6 calls twice on 12 December 2026: on LiveKit Agents 1.8.2, then again after upgrading Gom to 1.9.2.
 
-![Per turn, what the caller heard and what the agent reported](docs/img/gom-production-2026-12-12.png)
+| Milliseconds, p50 / p90 | 1.8.2 | 1.9.2 |
+|---|---|---|
+| **What the caller heard**, every turn (42) | **2390 / 3258** | **2295 / 3157** |
+| Turns where the agent reported a total | 19 of 42 | 17 of 42 |
+| What the agent reported, on those turns | 1380 / 2628 | 2314 / 3219 |
+| What the caller heard, same turns | 2945 / 3502 | 2768 / 3406 |
+| **Caller minus agent**, same turns | **1359 / 1708** | **296 / 507** |
+| End of turn as the agent reported it | 1 to 5 on every turn | 1086 / 1451 |
+| End of turn as the caller measured it, same turns | 1093 / 1389 | 1092 / 1354 |
+
+![Per turn, what the caller heard and what the agent reported, before and after the upgrade](docs/img/gom-production-2026-12-12-before-after.png)
 
 What it showed:
 
-1. **The agent's number leaves out the end of turn.** The SDK put the end-of-turn delay at 1 to 5 ms on every turn it reported. On those same 19 turns, the caller saw the agent close the turn 1093 ms after the last word at the median, and the voice took another 207 ms to arrive. Together that is about 1.3 s, close to the 1.36 s the agent's number reads short at the median.
-2. **It reports less than half the turns.** 19 of 42. The 23 missing are 12 turns where the LLM called a tool and the engine spoke the line, 5 answered by a rule with no LLM, and all 6 goodbyes. The slowest turn of the run, a goodbye at 4963 ms, is one of them.
-3. **Once it was 13.5 s off in the other direction.** On one turn Gom answered in two messages. The caller heard the first one 3329 ms after it stopped talking. The metric came only with the second message and read 16837 ms: the time from the caller's final transcript to the start of that second message, 16.82 s on the caller's clock. The first reply, the one the caller waited for, got no number.
-4. **On 5 of the 19 reported turns the agent's total was smaller than its own time to first token.** That fits preemptive generation, where the LLM starts at the eager end of turn, before the instant the total counts from. The agent's stages do not add up to its total.
+1. **On 1.8.2 the agent's number left out the end of turn.** The SDK put the end-of-turn delay at 1 to 5 ms, while the caller saw the agent close the turn 1093 ms after the last word at the median. Add the 207 ms the voice took to arrive and that is about the 1.36 s the agent's number read short.
+2. **The upgrade fixed the number and left the wait alone.** LiveKit Agents 1.8.11 changed the Deepgram plugin to send the time the speech ended. On 1.9.2 the agent's end of turn matches the caller's at the median (1086 and 1092 ms), and its total is 296 ms short at the median and 613 ms at most, What is left should be the trip from the agent to the caller, which the agent cannot see. What the caller heard moved by 96 ms at the median, within the noise between two runs.
+3. **It still reports less than half the turns.** 19 of 42 on 1.8.2 and 17 of 42 on 1.9.2. The missing ones are the turns where the LLM called a tool and the engine spoke the line, the turns answered by a rule with no LLM, and every goodbye. On 1.8.2 the slowest turn of the run, a goodbye at 4963 ms, was one of them.
+4. **Once it was 13.5 s off in the other direction.** On 1.8.2, one turn was answered in two messages. The caller heard the first one 3329 ms after it stopped talking. The metric came only with the second message and read 16837 ms: the time from the caller's final transcript to the start of that second message, 16.82 s on the caller's clock. The 1.9.2 run had no reply in two messages, so this case is untested there.
+5. **On 1.8.2 the agent's stages did not add up.** On 5 of the 19 reported turns its total was smaller than its own time to first token, which fits a total that starts after the eager end of turn has already started the LLM. On 1.9.2 none of the 17 did.
 
-These findings are about Gom's version, 1.8.2. LiveKit Agents 1.8.11 changed the Deepgram plugin to send the time the speech ended, which should close most of finding 1. In the code of the current release, 1.9.2, turns the engine speaks with `session.say` still carry no total. Upgrading and running the same 6 calls again is the next measurement.
+On one 1.9.2 turn the `speaking` state arrived 3.45 s after the agent's voice. That throws off the split by state for that turn (agent 5507 ms, delivery −3451 ms), as [docs/method.md](docs/method.md) warns. Voice to voice and the reply stage do not use the state.
 
-The blind spot is not new. On 30 October 2026 the same agent, then without eager end of turn, measured the same way with the harness this tool grew out of, came out at 3153 ms p50 and 4366 ms p90 from the caller over 42 turns. Its own number covered 17 of them and read 0.95 s low at the median. Six weeks and several latency fixes later, the caller's median is 0.76 s lower and the agent's number is still short, now by 1.36 s.
+The blind spot is not new. On 30 October 2026 the same agent, then on 1.8.2 without eager end of turn, measured the same way with the harness this tool grew out of, came out at 3153 ms p50 and 4366 ms p90 from the caller over 42 turns. Its own number covered 17 of them and read 0.95 s low at the median.
 
-**The sample.** 6 calls on 12 December 2026, 12:03 to 12:16 in Brasília (15:03 to 15:16 UTC), one at a time, in the same kind of room the demo page opens (a `web-` room with automatic dispatch), over WebRTC. Two scripts of 7 turns in Brazilian Portuguese, alternated: a question, a callback request, a name, a phone number dictated in groups, a yes, a reason, a goodbye. The voice is macOS `say` (Luciana), from a Mac in Brazil to the agent's LiveKit Cloud project. Before the run, no process in the agent's container had memory in swap, which had once caused a slow cold start. 42 turns is a small sample: p95 is close to the second largest value, so the table stops at p90.
+**The sample.** 6 calls on 1.8.2 from 12:03 to 12:16 and 6 on 1.9.2 from 12:47 to 13:00, Brasília time (15:03 to 16:00 UTC), one at a time, in the same kind of room the demo page opens (a `web-` room with automatic dispatch), over WebRTC. The upgrade went out at 12:46 and changed only the LiveKit packages and their dependencies. Two scripts of 7 turns in Brazilian Portuguese, alternated: a question, a callback request, a name, a phone number dictated in groups, a yes, a reason, a goodbye. The voice is macOS `say` (Luciana), from a Mac in Brazil to the agent's LiveKit Cloud project. Before each run, no process in the agent's container had memory in swap, which had once caused a slow cold start. 42 turns per run is a small sample: p95 is close to the second largest value, so the table stops at p90.
 
-The record is in `examples/gom-production-2026-12-12.jsonl`, with data packets trimmed to the rule code and the latency fields and no transcript text. This reproduces the numbers:
+The records are in `examples/`, with data packets trimmed to the rule code and the latency fields and no transcript text. These reproduce the numbers:
 
 ```bash
 voice-probe analyze examples/gom-production-2026-12-12.jsonl --labels examples/gom-labels.json
+voice-probe analyze examples/gom-production-2026-12-12-livekit-1.9.2.jsonl --labels examples/gom-labels.json
+voice-probe compare examples/gom-production-2026-12-12.jsonl examples/gom-production-2026-12-12-livekit-1.9.2.jsonl
 ```
+
+<details>
+<summary>Output on 1.8.2</summary>
 
 ```text
 6 calls, 42 turns sent, 0 unanswered, 0 with the agent talking over the caller
@@ -59,11 +70,39 @@ caller, same turns                     n=19    2945    3502    4243    1699    4
 caller minus agent                     n=19    1359    1708    1775  -13508    2055
 ```
 
+</details>
+
+<details>
+<summary>Output on 1.9.2</summary>
+
+```text
+6 calls, 42 turns sent, 0 unanswered, 0 with the agent talking over the caller
+
+milliseconds                                    p50     p90     p95     min     max
+caller: voice to voice                 n=42    2295    3157    3305    1607    5494
+  LLM calls a tool, engine speaks      n=13    2295    2574    2744    1932    2921
+  LLM writes the reply                 n=17    2768    3406    3938    1878    5494
+  not reported                          n=6    2189    2536    2574    1607    2612
+  rule, no LLM                          n=6    1718    1832    1866    1640    1901
+
+stage: end of turn                     n=41    1120    1556    1640     485    1719
+stage: reply (agent + delivery)        n=41    1188    2031    2175     469    4207
+  by state: agent (LLM, tools, TTS)    n=41     809    1771    1994     115    5507
+  by state: delivery                   n=42     400     477     503   -3451     575
+
+agent reported a total on 17 of 42 turns
+agent's own number                     n=17    2314    3219    3590    1611    5054
+caller, same turns                     n=17    2768    3406    3938    1878    5494
+caller minus agent                     n=17     296     507     556      10     613
+```
+
+</details>
+
 Each probe call went through Gom's real flow, so each one also delivered a test lead.
 
 ## Why measure from the caller
 
-Metrics inside a voice stack start where that stack can see. In the LiveKit Agents 1.8 deployment this tool came from, with the STT deciding the end of turn, `e2e_latency` started at the STT's end-of-turn event. The wait for that event was left out. Turns spoken with `session.say`, or answered by a rule with no model, reported nothing, so the slowest and the fastest turns could both be missing from the dashboard.
+Metrics inside a voice stack start where that stack can see. In the LiveKit Agents 1.8.2 deployment this tool came from, with the STT deciding the end of turn, `e2e_latency` started at the STT's end-of-turn event. The wait for that event was left out. LiveKit Agents 1.8.11 fixed that for Deepgram, as the run above shows. Turns spoken with `session.say`, or answered by a rule with no model, still report nothing on 1.9.2, so the slowest and the fastest turns can both be missing from the dashboard.
 
 A caller has neither blind spot. It knows when it stopped talking and when it first heard an answer. Both instants come from one monotonic clock in one process, so there is no clock to synchronize.
 
@@ -143,6 +182,7 @@ Without a server at all, on the recorded runs:
 
 ```bash
 voice-probe analyze examples/gom-production-2026-12-12.jsonl --labels examples/gom-labels.json
+voice-probe analyze examples/gom-production-2026-12-12-livekit-1.9.2.jsonl --labels examples/gom-labels.json
 voice-probe analyze examples/sample-run.jsonl
 ```
 
