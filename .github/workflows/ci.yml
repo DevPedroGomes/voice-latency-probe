@@ -28,6 +28,7 @@ jobs:
           /tmp/clean/bin/voice-probe --version
           /tmp/clean/bin/voice-probe analyze "$GITHUB_WORKSPACE/examples/sample-run.jsonl"
           /tmp/clean/bin/voice-probe analyze "$GITHUB_WORKSPACE/examples/gom-production-2026-12-12.jsonl" --labels "$GITHUB_WORKSPACE/examples/gom-labels.json"
+          /tmp/clean/bin/voice-probe analyze "$GITHUB_WORKSPACE/examples/gom-production-2026-12-12-livekit-1.9.2.jsonl" --labels "$GITHUB_WORKSPACE/examples/gom-labels.json"
 
   calibration:
     runs-on: ubuntu-24.04

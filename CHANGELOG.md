@@ -3,6 +3,7 @@
 ## Unreleased
 
 - First measurement of a production agent, with the record in `examples/gom-production-2026-12-12.jsonl` and its turn labels in `examples/gom-labels.json`.
+- A second production run after upgrading the agent to LiveKit Agents 1.9.2, in `examples/gom-production-2026-12-12-livekit-1.9.2.jsonl`, and a before-and-after chart.
 - README: install steps, the production results and the method note on matching the agent's own number to a turn.
 
 ## 0.1.0
